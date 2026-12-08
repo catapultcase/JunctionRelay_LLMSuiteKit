@@ -149,13 +149,18 @@ def connect(client="jrsuite"):
 # JR serves HTTPS with the house's own certificate (since 2026-11-22). Every house box carries the house bundle
 # (~/.config/house-certs.pem, written by true-up; NODE_EXTRA_CA_CERTS for Node), which Python does not read by itself:
 # JR's calls verify against it, beside the system's roots. SSL_CERT_FILE, when set, names another bundle.
-HOUSE_CERTS = os.environ.get("SSL_CERT_FILE") or os.path.expanduser("~/.config/house-certs.pem")
+def _bundle_paths():
+    paths = []
+    for path in (os.path.expanduser("~/.config/house-certs.pem"), os.environ.get("SSL_CERT_FILE")):
+        if path and os.path.isfile(path) and path not in paths:
+            paths.append(path)
+    return paths
 
 
 def jr_ssl_context():
     ctx = ssl.create_default_context()
-    if os.path.isfile(HOUSE_CERTS):
-        ctx.load_verify_locations(HOUSE_CERTS)
+    for path in _bundle_paths():
+        ctx.load_verify_locations(path)
     return ctx
 
 

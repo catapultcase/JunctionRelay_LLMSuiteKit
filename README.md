@@ -37,6 +37,8 @@ bad = jrsuite.submit(jrsuite.connect(), rows)   # [] = every row recorded
   as measured, or omitted. A hosted model has no `machine`.
 - **JR connection**: `JR_MCP_URL` and `JR_MCP_TOKEN`; here the openclaw `lab-dev` entry is the
   fallback.
+- **TLS**: JR's calls trust the system roots, `~/.config/house-certs.pem` when present, and
+  `SSL_CERT_FILE` when set.
 
 ## Cloud targets - the yardstick
 
