@@ -1,5 +1,7 @@
 import os
+import shutil
 import ssl
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -18,6 +20,28 @@ def fake_expanduser_for(tmp):
 def write_bundle(path):
     with open(path, "w") as f:
         f.write("not-a-real-bundle")
+
+
+def cert_env_without_defaults():
+    env = dict(os.environ)
+    env.pop("SSL_CERT_FILE", None)
+    env.pop("SSL_CERT_DIR", None)
+    return mock.patch.dict(os.environ, env, clear=True)
+
+
+def first_certificate_pem():
+    paths = ssl.get_default_verify_paths()
+    if paths.openssl_cafile and os.path.isfile(paths.openssl_cafile):
+        with open(paths.openssl_cafile) as f:
+            text = f.read()
+        start = text.find("-----BEGIN CERTIFICATE-----")
+        if start != -1:
+            end = text.find("-----END CERTIFICATE-----", start)
+            if end != -1:
+                return text[start:end + len("-----END CERTIFICATE-----")] + "\n"
+    with cert_env_without_defaults():
+        certs = ssl.create_default_context().get_ca_certs(binary_form=True)
+    return ssl.DER_cert_to_PEM_cert(certs[0])
 
 
 class TestJrSslContext(unittest.TestCase):
@@ -74,6 +98,41 @@ class TestJrSslContext(unittest.TestCase):
              mock.patch("os.path.expanduser", fake_expanduser_for(self.tmp)):
             ctx = jrsuite.jr_ssl_context()
         self.assertIsInstance(ctx, ssl.SSLContext)
+
+    def baseline_system_roots(self):
+        with cert_env_without_defaults():
+            base = ssl.create_default_context().cert_store_stats()["x509_ca"]
+        if base < 2:
+            self.fail(f"test needs a machine with system roots (found {base})")
+        return base
+
+    def write_cert_bundle(self, path, pem):
+        with open(path, "w") as f:
+            f.write(pem)
+
+    def test_system_roots_survive_ssl_cert_file_real_store(self):
+        base = self.baseline_system_roots()
+        self.write_cert_bundle(self.general, first_certificate_pem())
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": self.general}), \
+             mock.patch("os.path.expanduser", fake_expanduser_for(self.tmp)):
+            ctx = jrsuite.jr_ssl_context()
+        self.assertGreaterEqual(ctx.cert_store_stats()["x509_ca"], base)
+
+    def test_house_and_ssl_cert_file_add_to_system_roots(self):
+        base = self.baseline_system_roots()
+        self.write_cert_bundle(self.general, first_certificate_pem())
+        if not shutil.which("openssl"):
+            self.fail("test needs openssl")
+        key = os.path.join(self.tmp, "house-key.pem")
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-subj", "/CN=jrsuite-test-house", "-days", "1",
+             "-keyout", key, "-out", self.house],
+            check=True, capture_output=True)
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": self.general}), \
+             mock.patch("os.path.expanduser", fake_expanduser_for(self.tmp)):
+            ctx = jrsuite.jr_ssl_context()
+        self.assertGreaterEqual(ctx.cert_store_stats()["x509_ca"], base + 1)
 
 
 if __name__ == "__main__":
